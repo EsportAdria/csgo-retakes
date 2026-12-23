@@ -174,5 +174,5 @@ public int Native_Enabled(Handle plugin, int numParams) {
 }
 
 public int Native_GetMaxPlayers(Handle plugin, int numParams) {
-    return g_hMaxPlayers.IntValue;
+    return GetMaxPlayers();
 }

@@ -13,11 +13,10 @@ public Plugin myinfo = {
     url = "https://github.com/splewis/csgo-retakes"
 };
 
-bool g_forceSite;
-Bombsite g_pickedSite;
+ConVar g_SiteCvar;
 
 public void OnPluginStart() {
-    g_forceSite = false;
+    g_SiteCvar = CreateConVar("sm_retakes_site", "any", "Bombsite to play: any, a or b");
     RegAdminCmd("sm_site", Command_Site, ADMFLAG_CHANGEMAP);
 }
 
@@ -25,24 +24,27 @@ public Action Command_Site(int client, int args) {
     char arg[32];
     if (args >= 1 && GetCmdArg(1, arg, sizeof(arg))) {
         if (StrEqual(arg, "a", false)) {
-            g_forceSite = true;
-            g_pickedSite = BombsiteA;
+            g_SiteCvar.SetString("a");
             Retakes_MessageToAll("Now only using bombsite A");
         } else  if (StrEqual(arg, "b", false)) {
-            g_forceSite = true;
-            g_pickedSite = BombsiteB;
+            g_SiteCvar.SetString("b");
             Retakes_MessageToAll("Now only using bombsite B");
         } else {
-            g_forceSite = false;
+            g_SiteCvar.SetString("any");
             Retakes_MessageToAll("Now using all bombsites");
         }
     } else {
         Retakes_Message(client, "Usage: sm_site [a|b|any]");
     }
+    return Plugin_Handled;
 }
 
 public void Retakes_OnSitePicked(Bombsite& site) {
-    if (g_forceSite) {
-        site = g_pickedSite;
+    char picked[8];
+    g_SiteCvar.GetString(picked, sizeof(picked));
+    if (StrEqual(picked, "a", false)) {
+        site = BombsiteA;
+    } else if (StrEqual(picked, "b", false)) {
+        site = BombsiteB;
     }
 }

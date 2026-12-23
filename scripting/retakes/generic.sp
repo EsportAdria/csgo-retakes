@@ -1,34 +1,16 @@
 #tryinclude "manual_version.sp"
 #if !defined PLUGIN_VERSION
-#define PLUGIN_VERSION "0.3.4"
+#define PLUGIN_VERSION "0.3.4-ea.1"
 #endif
 
 #define INTEGER_STRING_LENGTH 20 // max number of digits a 64-bit integer can use up as a string
                                  // this is for converting ints to strings when setting menu values/cookies
 
 #include <cstrike>
-#include <smlib>
 #include <clientprefs>
 
 char g_ColorNames[][] = {"{NORMAL}", "{DARK_RED}", "{PURPLE}", "{GREEN}", "{MOSS_GREEN}", "{LIGHT_GREEN}", "{LIGHT_RED}", "{GRAY}", "{ORANGE}", "{LIGHT_BLUE}", "{DARK_BLUE}", "{PURPLE}"};
 char g_ColorCodes[][] =    {"\x01",     "\x02",      "\x03",   "\x04",         "\x05",     "\x06",          "\x07",        "\x08",   "\x09",     "\x0B",         "\x0C",        "\x0E"};
-
-/**
- * Switches a player to a new team.
- */
-stock void SwitchPlayerTeam(int client, int team) {
-    if (GetClientTeam(client) == team)
-        return;
-
-    g_PluginTeamSwitch[client] = true;
-    if (team > CS_TEAM_SPECTATOR) {
-        CS_SwitchTeam(client, team);
-        CS_UpdateClientModel(client);
-    } else {
-        ChangeClientTeam(client, team);
-    }
-    g_PluginTeamSwitch[client] = false;
-}
 
 /**
  * Returns if the 2 players should be fighting each other.
@@ -257,6 +239,12 @@ stock void StartPausedWarmup() {
 }
 
 stock void StartTimedWarmup(int time) {
+    if (time < 1) {
+        ServerCommand("mp_do_warmup_period 0");
+        ServerCommand("mp_warmup_end");
+        return;
+    }
+
     ServerCommand("mp_do_warmup_period 1");
     ServerCommand("mp_warmup_pausetimer 0");
     ServerCommand("mp_warmuptime %d", time);

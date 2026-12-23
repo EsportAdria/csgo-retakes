@@ -130,6 +130,36 @@ public void WriteSpawns() {
 }
 
 /**
+ * Switches a player to a new team.
+ */
+void SwitchPlayerTeam(int client, int team) {
+    if (GetClientTeam(client) == team)
+        return;
+
+    g_PluginTeamSwitch[client] = true;
+    if (team > CS_TEAM_SPECTATOR) {
+        CS_SwitchTeam(client, team);
+        CS_UpdateClientModel(client);
+    } else {
+        ChangeClientTeam(client, team);
+    }
+    g_PluginTeamSwitch[client] = false;
+}
+
+/**
+ * Takes every weapon a player carries, the bomb included.
+ */
+void RemoveAllWeapons(int client) {
+    int size = GetEntPropArraySize(client, Prop_Send, "m_hMyWeapons");
+    for (int i = 0; i < size; i++) {
+        int weapon = GetEntPropEnt(client, Prop_Send, "m_hMyWeapons", i);
+        if (weapon != -1 && RemovePlayerItem(client, weapon)) {
+            AcceptEntityInput(weapon, "Kill");
+        }
+    }
+}
+
+/**
  * Sets up a player for the round, giving weapons, teleporting, etc.
  */
 public void SetupPlayer(int client) {
@@ -151,17 +181,18 @@ public void GiveWeapons(int client) {
         return;
     }
 
-    Client_RemoveAllWeapons(client);
+    RemoveAllWeapons(client);
 
     if (g_Team[client] == CS_TEAM_T)
         GivePlayerItem(client, "weapon_knife_t");
     else
         GivePlayerItem(client, "weapon_knife");
 
-    GivePlayerItem(client, g_PlayerPrimary[client]);
+    if (g_PlayerPrimary[client][0] != '\0')
+        GivePlayerItem(client, g_PlayerPrimary[client]);
     GivePlayerItem(client, g_PlayerSecondary[client]);
 
-    Client_SetArmor(client, g_PlayerArmor[client]);
+    SetEntProp(client, Prop_Send, "m_ArmorValue", g_PlayerArmor[client]);
     SetEntityHealth(client, g_PlayerHealth[client]);
     SetEntData(client, FindSendPropInfo("CCSPlayer", "m_bHasHelmet"), g_PlayerHelmet[client]);
 
@@ -252,7 +283,7 @@ public bool CanRegularPlayerSpawn(int spawn) {
 public int SelectSpawn(int team, bool bombSpawn) {
     ArrayList potentialSpawns = new ArrayList();
     for (int i = 0; i < g_NumSpawns; i++) {
-        if (g_SpawnTeams[i] == team && !g_SpawnTaken[i] && g_Bombsite == g_SpawnSites[i]) {
+        if (!g_SpawnDeleted[i] && g_SpawnTeams[i] == team && !g_SpawnTaken[i] && g_Bombsite == g_SpawnSites[i]) {
             if ((bombSpawn && CanBombCarrierSpawn(i)) || (!bombSpawn && CanRegularPlayerSpawn(i))) {
                 potentialSpawns.Push(i);
             }
@@ -276,6 +307,39 @@ public int SelectSpawn(int team, bool bombSpawn) {
         delete potentialSpawns;
         return choice;
     }
+}
+
+/**
+ * Returns the number of terrorists in a round with this many players.
+ */
+public int GetTerroristCount(int players) {
+    int ts = RoundToNearest(g_hRatioConstant.FloatValue * float(players));
+    if (ts >= players)
+        ts = players - 1;
+    return ts < 1 ? 1 : ts;
+}
+
+/**
+ * Returns how many players this map's spawns can hold on either bombsite,
+ * up to the configured limit.
+ */
+public int GetMaxPlayers() {
+    int spawns[2][2]; // [site][0 = T, 1 = CT]
+    for (int i = 0; i < g_NumSpawns; i++) {
+        if (!g_SpawnDeleted[i] && CanRegularPlayerSpawn(i)) {
+            spawns[view_as<int>(g_SpawnSites[i])][g_SpawnTeams[i] == CS_TEAM_CT ? 1 : 0]++;
+        }
+    }
+
+    int players = g_hMaxPlayers.IntValue;
+    for (; players > 2; players--) {
+        int ts = GetTerroristCount(players);
+        int cts = players - ts;
+        if (spawns[0][0] >= ts && spawns[1][0] >= ts && spawns[0][1] >= cts && spawns[1][1] >= cts) {
+            break;
+        }
+    }
+    return players;
 }
 
 public bool IsValidSpawn(int index) {

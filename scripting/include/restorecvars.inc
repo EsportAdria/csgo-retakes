@@ -58,8 +58,8 @@ stock void CloseCvarStorage(ArrayList &cvarStorage) {
 
 // Returns the first "word" in a line, as seperated by whitespace.
 stock bool __firstWord(const char[] line, char[] buffer, int len) {
-    char[] lineBuffer = new char[strlen(line)];
-    strcopy(lineBuffer, strlen(line), line);
+    char[] lineBuffer = new char[strlen(line) + 1];
+    strcopy(lineBuffer, strlen(line) + 1, line);
     TrimString(lineBuffer);
     int splitIndex = StrContains(line, " ");
     if (splitIndex == -1)

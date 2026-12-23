@@ -2,15 +2,13 @@
 #include <sdktools>
 #include <sdkhooks>
 #include <cstrike>
-#include <smlib>
 
 #include "include/priorityqueue.inc"
 #include "include/queue.inc"
 #include "include/restorecvars.inc"
 #include "include/retakes.inc"
+#include "include/panel_settings.inc"
 
-#undef REQUIRE_PLUGIN
-#tryinclude <pugsetup>
 
 #pragma semicolon 1
 #pragma newdecls required
@@ -158,9 +156,6 @@ public void OnPluginStart() {
 
     g_EnabledCvar.AddChangeHook(EnabledChanged);
 
-    /** Create/Execute retakes cvars **/
-    AutoExecConfig(true, "retakes", "sourcemod/retakes");
-
     g_hCvarVersion = CreateConVar("sm_retakes_version", PLUGIN_VERSION, "Current retakes version", FCVAR_SPONLY|FCVAR_REPLICATED|FCVAR_NOTIFY|FCVAR_DONTRECORD);
     g_hCvarVersion.SetString(PLUGIN_VERSION);
 
@@ -251,28 +246,48 @@ public void OnMapStart() {
     g_EditMode = false;
     CreateTimer(1.0, Timer_ShowSpawns, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 
-    if (!g_Enabled)
+    if (g_NumSpawns == 0) {
+        LogError("This map has no retakes spawns, so it is played as a normal map");
+    }
+}
+
+/**
+ * Runs after server.cfg on every map, so the settings here win over it.
+ */
+public void OnConfigsExecuted() {
+    static const char allowed[][] = { "sm_retake", "mp_", "sv_talk_enemy_", "sv_deadtalk", "spec_replay_enable" };
+
+    UpdateEnabled();
+    if (!g_Enabled) {
+        if (g_SavedCvars != null) {
+            RestoreCvars(g_SavedCvars, true);
+        }
         return;
+    }
 
     ExecConfigs();
+    PanelSettings_Apply("retakes_settings.cfg", allowed, sizeof(allowed));
 
     // Restart warmup for players to connect.
     StartTimedWarmup(g_WarmupTimeCvar.IntValue);
 }
 
-public void OnMapEnd() {
-    if (!g_Enabled) {
-        return;
-    }
+/**
+ * Retakes only runs on maps it has spawns for.
+ */
+void UpdateEnabled() {
+    g_Enabled = g_EnabledCvar.BoolValue && g_NumSpawns > 0;
+}
 
+public void OnMapEnd() {
     if (g_DirtySpawns) {
         WriteSpawns();
     }
 }
 
 public void EnabledChanged(Handle cvar, const char[] oldValue, const char[] newValue) {
-    bool wasEnabled = !StrEqual(oldValue, "0");
-    g_Enabled = !StrEqual(newValue, "0");
+    bool wasEnabled = g_Enabled;
+    UpdateEnabled();
 
     if (wasEnabled && !g_Enabled) {
         if (g_SavedCvars != null)
@@ -295,10 +310,15 @@ public void EnabledChanged(Handle cvar, const char[] oldValue, const char[] newV
 }
 
 public void ExecConfigs() {
-    if (g_SavedCvars != null) {
-        CloseCvarStorage(g_SavedCvars);
+    ArrayList saved = ExecuteAndSaveCvars("sourcemod/retakes/retakes_game.cfg");
+    ServerExecute();
+
+    // Saved once, since on the next map these are already our own values.
+    if (g_SavedCvars == null) {
+        g_SavedCvars = saved;
+    } else if (saved != null) {
+        CloseCvarStorage(saved);
     }
-    g_SavedCvars = ExecuteAndSaveCvars("sourcemod/retakes/retakes_game.cfg");
 }
 
 public void OnClientConnected(int client) {
@@ -416,7 +436,7 @@ public Action PlacePlayer(int client) {
     GetTeamsClientCounts(tHumanCount, ctHumanCount);
     nPlayers = tHumanCount + ctHumanCount;
 
-    if (Retakes_InWarmup() && nPlayers < g_hMaxPlayers.IntValue) {
+    if (Retakes_InWarmup() && nPlayers < GetMaxPlayers()) {
         return Plugin_Continue;
     }
 
@@ -472,7 +492,7 @@ public Action Event_PlayerConnectFull(Event event, const char[] name, bool dontB
 
 /**
  * Called when a player spawns.
- * Gives default weapons. (better than mp_ct_default_primary since it gives the player the correct skin)
+ * Picks everyone's spawn for the round, then places the player and gives weapons.
  */
 public Action Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast) {
     if (!g_Enabled) {
@@ -488,10 +508,12 @@ public Action Event_PlayerSpawn(Event event, const char[] name, bool dontBroadca
             g_SpawnIndices[g_BombOwner] = SelectSpawn(CS_TEAM_T, true);
         }
 
-        for (int i = 1; i <= MAXPLAYERS; i++) {
-            if (IsPlayer(i) && IsOnTeam(i) && i != g_BombOwner) {
-                g_SpawnIndices[i] = SelectSpawn(g_Team[i], false);
+        for (int i = 1; i <= MaxClients; i++) {
+            if (i == g_BombOwner) {
+                continue;
             }
+            bool playing = IsPlayer(i) && IsOnTeam(i);
+            g_SpawnIndices[i] = playing ? SelectSpawn(g_Team[i], false) : -1;
         }
         g_RoundSpawnsDecided = true;
     }
@@ -590,19 +612,16 @@ public Action Event_RoundPreStart(Event event, const char[] name, bool dontBroad
     g_HalfTime = false;
 
     ArrayList ts = new ArrayList();
-    for (int i = 1; i < MaxClients; i++) {
+    for (int i = 1; i <= MaxClients; i++) {
         if (IsValidClient(i) && IsOnTeam(i)) {
-            Client_RemoveAllWeapons(i);
+            RemoveAllWeapons(i);
             if (GetClientTeam(i) == CS_TEAM_T) {
                 ts.Push(i);
             }
         }
     }
 
-    if (ts.Length >= 1) {
-        int player = RandomElement(ts);
-        g_BombOwner = player;
-    }
+    g_BombOwner = ts.Length >= 1 ? RandomElement(ts) : -1;
     delete ts;
 
     return Plugin_Continue;
@@ -714,7 +733,8 @@ public void RoundEndUpdates() {
         }
     }
 
-    while (!Queue_IsEmpty(g_hWaitingQueue) && PQ_GetSize(g_hRankingQueue) < g_hMaxPlayers.IntValue) {
+    int maxPlayers = GetMaxPlayers();
+    while (!Queue_IsEmpty(g_hWaitingQueue) && PQ_GetSize(g_hRankingQueue) < maxPlayers) {
         int client = Queue_Dequeue(g_hWaitingQueue);
         if (IsPlayer(client)) {
             PQ_Enqueue(g_hRankingQueue, client, -POINTS_LOSS);
@@ -742,24 +762,17 @@ public void UpdateTeams() {
         g_SpawnTaken[i] = false;
     }
 
-    if (g_NumSpawns < g_hMaxPlayers.IntValue) {
-        LogError("This map does not have enough spawns!");
-        return;
-    }
-
     g_Bombsite = GetRandomBool() ? BombsiteA : BombsiteB;
     Call_StartForward(g_OnSitePicked);
     Call_PushCellRef(g_Bombsite);
     Call_Finish();
 
     g_ActivePlayers = PQ_GetSize(g_hRankingQueue);
-    if (g_ActivePlayers > g_hMaxPlayers.IntValue)
-        g_ActivePlayers = g_hMaxPlayers.IntValue;
+    int maxPlayers = GetMaxPlayers();
+    if (g_ActivePlayers > maxPlayers)
+        g_ActivePlayers = maxPlayers;
 
-    g_NumT = RoundToNearest(g_hRatioConstant.FloatValue * float(g_ActivePlayers));
-    if (g_NumT < 1)
-        g_NumT = 1;
-
+    g_NumT = GetTerroristCount(g_ActivePlayers);
     g_NumCT = g_ActivePlayers - g_NumT;
 
     Call_StartForward(g_hOnTeamSizesSet);
@@ -851,6 +864,7 @@ public void UpdateTeams() {
     while (!PQ_IsEmpty(g_hRankingQueue)) {
         int client = PQ_Dequeue(g_hRankingQueue);
         if (IsPlayer(client)) {
+            SwitchPlayerTeam(client, CS_TEAM_SPECTATOR);
             Queue_EnqueueFront(g_hWaitingQueue, client);
         }
     }
@@ -865,7 +879,7 @@ public void UpdateTeams() {
     for (int i = 0; i < length; i++) {
         int client = g_hWaitingQueue.Get(i);
         if (IsValidClient(client)) {
-            Retakes_Message(client, "%t", "WaitingQueueMessage", g_hMaxPlayers.IntValue);
+            Retakes_Message(client, "%t", "WaitingQueueMessage", maxPlayers);
         }
     }
 
@@ -924,36 +938,3 @@ public int GetOtherTeam(int team) {
 public Bombsite GetOtherSite(Bombsite site) {
     return (site == BombsiteA) ? BombsiteB : BombsiteA;
 }
-
-// pugsetup (github.com/splewis/csgo-pug-setup) integrations
-#if defined _pugsetup_included
-public Action PugSetup_OnSetupMenuOpen(int client, Menu menu, bool displayOnly) {
-    int leader = PugSetup_GetLeader(false);
-    if (!IsPlayer(leader)) {
-        PugSetup_SetLeader(client);
-    }
-
-    int style = ITEMDRAW_DEFAULT;
-    if (!PugSetup_HasPermissions(client, Permission_Leader) || displayOnly) {
-        style = ITEMDRAW_DISABLED;
-    }
-
-    if (g_Enabled) {
-        menu.AddItem("disable_retakes", "Disable retakes", style);
-    } else {
-        menu.AddItem("enable_retakes", "Enable retakes", style);
-    }
-
-    return Plugin_Continue;
-}
-
-public void PugSetup_OnSetupMenuSelect(Menu menu, int client, const char[] selected_info, int selected_position) {
-    if (StrEqual(selected_info, "disable_retakes")) {
-        g_EnabledCvar.SetInt(0);
-        PugSetup_GiveSetupMenu(client, false, selected_position);
-    } else if (StrEqual(selected_info, "enable_retakes")) {
-        g_EnabledCvar.SetInt(1);
-        PugSetup_GiveSetupMenu(client, false, selected_position);
-    }
-}
-#endif
