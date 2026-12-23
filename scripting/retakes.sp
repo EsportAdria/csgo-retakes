@@ -30,8 +30,9 @@
 #define POINTS_BOMB 50
 #define POINTS_LOSS 5000
 
+#define SETTINGS_FILE "retakes_settings.cfg"
+
 bool g_Enabled = true;
-ArrayList g_SavedCvars;
 
 /** Client variable arrays **/
 int g_SpawnIndices[MAXPLAYERS+1];
@@ -223,9 +224,7 @@ public void OnPluginStart() {
 }
 
 public void OnPluginEnd() {
-    if (g_SavedCvars != null) {
-        RestoreCvars(g_SavedCvars, true);
-    }
+    RestoreSavedCvars();
 }
 
 public void OnMapStart() {
@@ -245,38 +244,66 @@ public void OnMapStart() {
 
     g_EditMode = false;
     CreateTimer(1.0, Timer_ShowSpawns, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
-
-    if (g_NumSpawns == 0) {
-        LogError("This map has no retakes spawns, so it is played as a normal map");
-    }
 }
 
 /**
  * Runs after server.cfg on every map, so the settings here win over it.
  */
 public void OnConfigsExecuted() {
-    static const char allowed[][] = { "sm_retake", "mp_", "sv_talk_enemy_", "sv_deadtalk", "spec_replay_enable" };
+    // The plugin's own settings also matter on a map without spawns: they decide
+    // whether spawns can be added there.
+    PanelSettings_Read(SETTINGS_FILE, ApplyOwnSetting);
 
-    UpdateEnabled();
+    g_Enabled = CanRun();
     if (!g_Enabled) {
-        if (g_SavedCvars != null) {
-            RestoreCvars(g_SavedCvars, true);
+        RestoreSavedCvars();
+        if (g_EnabledCvar.BoolValue) {
+            LogMessage("This map has too few retakes spawns, so it is played as a normal map");
         }
         return;
     }
 
     ExecConfigs();
-    PanelSettings_Apply("retakes_settings.cfg", allowed, sizeof(allowed));
 
     // Restart warmup for players to connect.
     StartTimedWarmup(g_WarmupTimeCvar.IntValue);
 }
 
 /**
- * Retakes only runs on maps it has spawns for.
+ * Retakes only runs on maps with spawns for at least two players on both sites.
  */
-void UpdateEnabled() {
-    g_Enabled = g_EnabledCvar.BoolValue && g_NumSpawns > 0;
+bool CanRun() {
+    return g_EnabledCvar.BoolValue && GetMaxPlayers() >= 2;
+}
+
+bool IsOwnSetting(const char[] name) {
+    return strncmp(name, "sm_retake", 9, false) == 0 && !StrEqual(name, "sm_retakes_enabled", false);
+}
+
+void ApplyOwnSetting(const char[] name, const char[] value) {
+    if (IsOwnSetting(name)) {
+        PanelSettings_Set(name, value);
+    }
+}
+
+void ApplyGameSetting(const char[] name, const char[] value) {
+    static const char allowed[][] = {
+        "mp_maxrounds", "mp_timelimit", "mp_c4timer", "mp_freezetime", "mp_round_restart_delay",
+        "mp_friendlyfire", "mp_autokick", "sv_deadtalk", "sv_talk_enemy_dead", "sv_talk_enemy_living",
+        "spec_replay_enable"
+    };
+
+    for (int i = 0; i < sizeof(allowed); i++) {
+        if (StrEqual(name, allowed[i], false)) {
+            SaveCvar(name);
+            PanelSettings_Set(name, value);
+            return;
+        }
+    }
+
+    if (!IsOwnSetting(name)) {
+        LogError("Setting \"%s\" cannot be changed here", name);
+    }
 }
 
 public void OnMapEnd() {
@@ -287,11 +314,10 @@ public void OnMapEnd() {
 
 public void EnabledChanged(Handle cvar, const char[] oldValue, const char[] newValue) {
     bool wasEnabled = g_Enabled;
-    UpdateEnabled();
+    g_Enabled = CanRun();
 
     if (wasEnabled && !g_Enabled) {
-        if (g_SavedCvars != null)
-            RestoreCvars(g_SavedCvars, true);
+        RestoreSavedCvars();
 
     } else if (!wasEnabled && g_Enabled) {
         Queue_Clear(g_hWaitingQueue);
@@ -309,16 +335,10 @@ public void EnabledChanged(Handle cvar, const char[] oldValue, const char[] newV
     }
 }
 
-public void ExecConfigs() {
-    ArrayList saved = ExecuteAndSaveCvars("sourcemod/retakes/retakes_game.cfg");
-    ServerExecute();
-
-    // Saved once, since on the next map these are already our own values.
-    if (g_SavedCvars == null) {
-        g_SavedCvars = saved;
-    } else if (saved != null) {
-        CloseCvarStorage(saved);
-    }
+void ExecConfigs() {
+    SaveCvar("mp_warmuptime");
+    ExecuteAndSaveCvars("sourcemod/retakes/retakes_game.cfg");
+    PanelSettings_Read(SETTINGS_FILE, ApplyGameSetting);
 }
 
 public void OnClientConnected(int client) {
@@ -338,6 +358,7 @@ public void ResetClientVariables(int client) {
         g_BombOwner = -1;
     Queue_Drop(g_hWaitingQueue, client);
     g_Team[client] = CS_TEAM_SPECTATOR;
+    g_SpawnIndices[client] = -1;
     g_PluginTeamSwitch[client] = false;
     g_RoundPoints[client] = -POINTS_LOSS;
 }
@@ -402,6 +423,11 @@ public Action Command_JoinTeam(int client, const char[] command, int argc) {
     GetCmdArg(1, arg, sizeof(arg));
     int team_to = StringToInt(arg);
     int team_from = GetClientTeam(client);
+
+    // someone waiting to play is already a spectator, so this is how they leave the queue
+    if (team_from == CS_TEAM_SPECTATOR && team_to == CS_TEAM_SPECTATOR) {
+        Queue_Drop(g_hWaitingQueue, client);
+    }
 
     // if same team, teamswitch controlled by the plugin
     // note if a player hits autoselect their team_from=team_to=CS_TEAM_NONE
@@ -516,6 +542,10 @@ public Action Event_PlayerSpawn(Event event, const char[] name, bool dontBroadca
             g_SpawnIndices[i] = playing ? SelectSpawn(g_Team[i], false) : -1;
         }
         g_RoundSpawnsDecided = true;
+    } else if (g_hAutoTeamsCvar.IntValue == 0 && g_SpawnIndices[client] < 0) {
+        // joined a team after everyone's spawn was picked
+        SetDefaultGear(client, GetClientTeam(client));
+        g_SpawnIndices[client] = SelectSpawn(g_Team[client], false);
     }
 
     SetupPlayer(client);
@@ -603,6 +633,14 @@ public Action Event_Bomb(Event event, const char[] name, bool dontBroadcast) {
  */
 public Action Event_RoundPreStart(Event event, const char[] name, bool dontBroadcast) {
     if (!Retakes_Live()) {
+        return Plugin_Continue;
+    }
+
+    // the spawns can be deleted during the map
+    if (!CanRun()) {
+        g_Enabled = false;
+        RestoreSavedCvars();
+        Retakes_MessageToAll("This map has too few spawns, so retakes is off.");
         return Plugin_Continue;
     }
 
@@ -834,14 +872,7 @@ public void UpdateTeams() {
         int client = ts.Get(i);
         if (IsValidClient(client)) {
             SwitchPlayerTeam(client, CS_TEAM_T);
-            g_Team[client] = CS_TEAM_T;
-            g_PlayerPrimary[client] = "weapon_ak47";
-            g_PlayerSecondary[client] = "weapon_glock";
-            g_PlayerNades[client] = "";
-            g_PlayerKit[client] = false;
-            g_PlayerHealth[client] = 100;
-            g_PlayerArmor[client] = 100;
-            g_PlayerHelmet[client] = true;
+            SetDefaultGear(client, CS_TEAM_T);
         }
     }
 
@@ -849,14 +880,7 @@ public void UpdateTeams() {
         int client = cts.Get(i);
         if (IsValidClient(client)) {
             SwitchPlayerTeam(client, CS_TEAM_CT);
-            g_Team[client] = CS_TEAM_CT;
-            g_PlayerPrimary[client] = "weapon_m4a1";
-            g_PlayerSecondary[client] = "weapon_hkp2000";
-            g_PlayerNades[client] = "";
-            g_PlayerKit[client] = true;
-            g_PlayerHealth[client] = 100;
-            g_PlayerArmor[client] = 100;
-            g_PlayerHelmet[client] = true;
+            SetDefaultGear(client, CS_TEAM_CT);
         }
     }
 
@@ -885,6 +909,18 @@ public void UpdateTeams() {
 
     delete ts;
     delete cts;
+}
+
+void SetDefaultGear(int client, int team) {
+    bool ct = team == CS_TEAM_CT;
+    g_Team[client] = team;
+    g_PlayerPrimary[client] = ct ? "weapon_m4a1" : "weapon_ak47";
+    g_PlayerSecondary[client] = ct ? "weapon_hkp2000" : "weapon_glock";
+    g_PlayerNades[client] = "";
+    g_PlayerKit[client] = ct;
+    g_PlayerHealth[client] = 100;
+    g_PlayerArmor[client] = 100;
+    g_PlayerHelmet[client] = true;
 }
 
 static bool ScramblesEnabled() {
@@ -924,6 +960,10 @@ public void CounterTerroristsWon() {
 }
 
 void CheckRoundDone() {
+    if (!Retakes_Live()) {
+        return;
+    }
+
     int tHumanCount=0, ctHumanCount=0;
     GetTeamsClientCounts(tHumanCount, ctHumanCount);
     if (tHumanCount == 0 || ctHumanCount == 0) {

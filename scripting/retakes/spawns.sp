@@ -321,7 +321,7 @@ public int GetTerroristCount(int players) {
 
 /**
  * Returns how many players this map's spawns can hold on either bombsite,
- * up to the configured limit.
+ * up to the configured limit, or 0 if that is fewer than two.
  */
 public int GetMaxPlayers() {
     int spawns[2][2]; // [site][0 = T, 1 = CT]
@@ -331,15 +331,14 @@ public int GetMaxPlayers() {
         }
     }
 
-    int players = g_hMaxPlayers.IntValue;
-    for (; players > 2; players--) {
+    for (int players = g_hMaxPlayers.IntValue; players >= 2; players--) {
         int ts = GetTerroristCount(players);
         int cts = players - ts;
         if (spawns[0][0] >= ts && spawns[1][0] >= ts && spawns[0][1] >= cts && spawns[1][1] >= cts) {
-            break;
+            return players;
         }
     }
-    return players;
+    return 0;
 }
 
 public bool IsValidSpawn(int index) {

@@ -6,6 +6,8 @@ public Action Command_EditSpawns(int client, int args) {
 
     if (!g_EditMode) {
         g_EditMode = true;
+        SaveCvar("mp_warmuptime");
+        SaveCvar("mp_warmup_pausetimer");
         StartPausedWarmup();
         for (int i = 1; i <= MaxClients; i++) {
             if (IsValidClient(i) && !IsFakeClient(i)) {

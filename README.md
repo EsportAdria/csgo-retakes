@@ -4,7 +4,7 @@
 > - every setting is in `addons/sourcemod/configs/retakes_settings.cfg`, which the panel writes, and is applied on each map start
 > - one weapon allocator (`retakes_allocator`) with rifles or pistols mode, pistol rounds, AWPs per team, grenades and molotovs
 > - `sm_retakes_site` picks the bombsite (any, a or b)
-> - a map without retakes spawns is played as a normal map, so its spawns can be made there with `!edit`
+> - a map without enough retakes spawns is played as a normal map with its own server settings, so its spawns can be made there with `!edit`
 > - players over the limit wait as spectators, and the limit follows the number of spawns the map has
 > - no SMLib and no PugSetup; `scripts/build-release.sh` builds the release zip
 

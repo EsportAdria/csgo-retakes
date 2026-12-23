@@ -3,13 +3,15 @@
 #endif
 #define _panel_settings_included
 
+typedef PanelSettingHandler = function void (const char[] name, const char[] value);
+
 /**
- * Applies a KeyValues settings file: sections of "convar" "value" lines.
- * "yes" and "no" mean 1 and 0. Only names starting with an allowed prefix are set.
+ * Reads a KeyValues settings file, sections of "convar" "value" lines, and calls
+ * the handler for each line. "yes" and "no" are passed as 1 and 0.
  *
- * @return          Number of convars set, or -1 if the file could not be read
+ * @return          False if the file could not be read
  */
-stock int PanelSettings_Apply(const char[] file, const char[][] allowed, int allowedCount) {
+stock bool PanelSettings_Read(const char[] file, PanelSettingHandler handler) {
     char path[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, path, sizeof(path), "configs/%s", file);
 
@@ -17,10 +19,9 @@ stock int PanelSettings_Apply(const char[] file, const char[][] allowed, int all
     if (!FileExists(path) || !kv.ImportFromFile(path)) {
         LogError("Could not read %s, so the plugin's own defaults are used", path);
         delete kv;
-        return -1;
+        return false;
     }
 
-    int count = 0;
     if (kv.GotoFirstSubKey()) {
         do {
             if (!kv.GotoFirstSubKey(false)) {
@@ -31,36 +32,33 @@ stock int PanelSettings_Apply(const char[] file, const char[][] allowed, int all
                 char value[256];
                 kv.GetSectionName(name, sizeof(name));
                 kv.GetString(NULL_STRING, value, sizeof(value));
-                if (PanelSettings_Set(name, value, allowed, allowedCount)) {
-                    count++;
+                if (StrEqual(value, "yes", false)) {
+                    value = "1";
+                } else if (StrEqual(value, "no", false)) {
+                    value = "0";
                 }
+
+                Call_StartFunction(null, handler);
+                Call_PushString(name);
+                Call_PushString(value);
+                Call_Finish();
             } while (kv.GotoNextKey(false));
             kv.GoBack();
         } while (kv.GotoNextKey());
     }
 
     delete kv;
-    return count;
+    return true;
 }
 
-static stock bool PanelSettings_Set(const char[] name, char[] value, const char[][] allowed, int allowedCount) {
-    bool known = false;
-    for (int i = 0; i < allowedCount && !known; i++) {
-        known = strncmp(name, allowed[i], strlen(allowed[i]), false) == 0;
-    }
-
-    ConVar convar = known ? FindConVar(name) : null;
+/**
+ * Sets a convar, or logs that the settings file names one that does not exist.
+ */
+stock void PanelSettings_Set(const char[] name, const char[] value) {
+    ConVar convar = FindConVar(name);
     if (convar == null) {
         LogError("Unknown setting \"%s\"", name);
-        return false;
+        return;
     }
-
-    if (StrEqual(value, "yes", false)) {
-        convar.SetString("1");
-    } else if (StrEqual(value, "no", false)) {
-        convar.SetString("0");
-    } else {
-        convar.SetString(value);
-    }
-    return true;
+    convar.SetString(value);
 }

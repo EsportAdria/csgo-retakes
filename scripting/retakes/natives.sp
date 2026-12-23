@@ -52,10 +52,10 @@ public int Native_RetakeMessage(Handle plugin, int numParams) {
   	
     if (client == 0) {
         Colorize(finalMsg, sizeof(finalMsg), true);
-        PrintToConsole(client, finalMsg);
+        PrintToConsole(client, "%s", finalMsg);
     } else {
         Colorize(finalMsg, sizeof(finalMsg));
-        PrintToChat(client, finalMsg);
+        PrintToChat(client, "%s", finalMsg);
     }
 
     return finalBytesWritten;
@@ -71,7 +71,7 @@ public int Native_RetakeMessageToAll(Handle plugin, int numParams) {
     FormatNativeString(0, 1, 2, sizeof(buffer), bytesWritten, buffer);
     int finalBytesWritten = Format(finalMsg, sizeof(finalMsg), " %s %s", prefix, buffer);
     Colorize(finalMsg, sizeof(finalMsg), true);
-    PrintToConsole(0, finalMsg);
+    PrintToConsole(0, "%s", finalMsg);
 
     for (int i = 1; i <= MaxClients; i++) {
         if (IsClientInGame(i)) {
@@ -79,7 +79,7 @@ public int Native_RetakeMessageToAll(Handle plugin, int numParams) {
             FormatNativeString(0, 1, 2, sizeof(buffer), bytesWritten, buffer);
             Format(finalMsg, sizeof(finalMsg), " %s %s", prefix, buffer);
             Colorize(finalMsg, sizeof(finalMsg));
-            PrintToChat(i, finalMsg);
+            PrintToChat(i, "%s", finalMsg);
         }
     }
 

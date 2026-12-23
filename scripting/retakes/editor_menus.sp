@@ -28,8 +28,9 @@ public int EditorMenuHandler(Menu menu, MenuAction action, int param1, int param
         if (StrEqual(choice, "end_edit")) {
             Retakes_MessageToAll("Exiting edit mode.");
             g_EditMode = false;
+            ServerCommand("mp_warmup_pausetimer 0");
             ServerCommand("mp_warmup_end");
-            if (!g_Enabled && g_NumSpawns > 0) {
+            if (!g_Enabled && CanRun()) {
                 Retakes_MessageToAll("Load this map again to play it as retakes.");
             }
 

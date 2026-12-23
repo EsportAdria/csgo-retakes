@@ -61,6 +61,16 @@ public void OnPluginStart() {
     g_hTRifleChoiceCookie = RegClientCookie("retakes_triflechoice", "", CookieAccess_Private);
     g_hAwpChoiceCookie = RegClientCookie("retakes_awpchoice", "", CookieAccess_Private);
     g_PistolChoiceCookie = RegClientCookie("retakes_pistolchoice", "", CookieAccess_Private);
+
+    // Players already here when the plugin is reloaded.
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsClientConnected(i)) {
+            OnClientConnected(i);
+            if (AreClientCookiesCached(i)) {
+                OnClientCookiesCached(i);
+            }
+        }
+    }
 }
 
 public void OnClientConnected(int client) {
