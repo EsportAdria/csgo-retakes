@@ -1,4 +1,4 @@
-> Private copy of [splewis/csgo-retakes](https://github.com/splewis/csgo-retakes) (GPL-3.0) for the EsportAdria panel. All credit for the plugin goes to splewis and its contributors, and to BatMen and Ejz for the weapon allocators.
+> Changed copy of [splewis/csgo-retakes](https://github.com/splewis/csgo-retakes) (GPL-3.0), made for servers run from a 5Stack panel. All credit for the plugin goes to splewis and its contributors, and to BatMen and Ejz for the weapon allocators.
 >
 > Changes here:
 > - every setting is in `addons/sourcemod/configs/retakes_settings.cfg`, which the panel writes, and is applied on each map start
